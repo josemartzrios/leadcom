@@ -1,0 +1,2062 @@
+openapi: 3.0.3
+info:
+  title: LeadFlow AI API
+  description: |
+    API REST para sistema de gestión automatizada de leads con WhatsApp.
+    
+    ## Flujo de integración:
+    1. **Frontend → Spring Boot**: Operaciones CRUD de leads
+    2. **Spring Boot → n8n**: Webhooks para disparar automatizaciones
+    3. **n8n → Spring Boot**: Callbacks con resultados de automatizaciones
+    4. **Twilio → n8n → Spring Boot**: Mensajes WhatsApp entrantes
+    
+    ## Seguridad:
+    - Autenticación JWT Bearer para endpoints protegidos
+    - Rate limiting aplicado en todos los endpoints
+    - Validación estricta de entrada con patterns regex
+    - Webhooks protegidos con secret compartido
+    
+  version: 1.0.0
+  contact:
+    name: LeadCom Support
+  
+
+servers:
+  - url: https://api.leadflow.ai/v1
+    description: Producción
+  - url: https://staging-api.leadflow.ai/v1
+    description: Staging
+  - url: http://localhost:8080/api/v1
+    description: Desarrollo local
+
+tags:
+  - name: Leads
+    description: Gestión completa de leads
+  - name: Messages
+    description: Historial y envío de mensajes
+  - name: Webhooks
+    description: Endpoints para integraciones (n8n, Evolution)
+  - name: Config
+    description: Configuración del sistema
+  - name: Health
+    description: Health checks y status
+
+security:
+  - bearerAuth: []
+
+paths:
+  # ==================== HEALTH ====================
+  
+  /health:
+    get:
+      tags: [Health]
+      summary: Health check básico
+      description: |
+        Endpoint público para verificar si la API está respondiendo.
+        Ideal para load balancers, Kubernetes liveness probes y monitoreo básico.
+        
+        **No expone información sensible** del sistema.
+        ¿Está vivo el servidor?
+      operationId: getHealthBasic
+      security: []  # Público - sin autenticación
+      responses:
+        '200':
+          description: API funcionando correctamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthBasicResponse'
+              examples:
+                healthy:
+                  summary: Sistema saludable
+                  value:
+                    status: "UP"
+                    timestamp: "2024-12-10T10:30:00Z"
+                degraded:
+                  summary: Sistema degradado (funcional pero con problemas)
+                  value:
+                    status: "DEGRADED"
+                    timestamp: "2024-12-10T10:30:00Z"
+        '503':
+          description: Servicio no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthBasicResponse'
+              example:
+                status: "DOWN"
+                timestamp: "2024-12-10T10:30:00Z"
+
+  /health/detailed:
+    get:
+      tags: [Health]
+      summary: Health check detallado con dependencias
+      description: |
+        Endpoint privado que verifica el estado de todas las dependencias del sistema.
+        
+        **Requiere autenticación** - Solo para administradores y sistemas de monitoreo.
+        
+        ¿Qué exactamente está mal?
+
+        Verifica:
+        - Base de datos (Supabase)
+        - WhatsApp API
+        - Claude AI API
+        - Almacenamiento
+        - Memoria/CPU
+      operationId: getHealthDetailed
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: include
+          in: query
+          description: Componentes a incluir en el check (separados por coma)
+          required: false
+          schema:
+            type: string
+            example: "database,whatsapp,ai"
+      responses:
+        '200':
+          description: Estado detallado del sistema
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthDetailedResponse'
+              examples:
+                all_healthy:
+                  summary: Todos los servicios funcionando
+                  value:
+                    status: "UP"
+                    timestamp: "2024-12-10T10:30:00Z"
+                    version: "1.2.3"
+                    uptime: 86400
+                    components:
+                      database:
+                        status: "UP"
+                        responseTime: 45
+                        message: "Connected to Supabase"
+                      whatsapp:
+                        status: "UP"
+                        responseTime: 120
+                        message: "WhatsApp API responding"
+                      ai:
+                        status: "UP"
+                        responseTime: 350
+                        message: "AI API available"
+                      storage:
+                        status: "UP"
+                        responseTime: 30
+                        message: "Storage accessible"
+                    metrics:
+                      memoryUsage: 45.2
+                      cpuUsage: 23.5
+                      activeConnections: 12
+                degraded:
+                  summary: Sistema degradado (WhatsApp lento)
+                  value:
+                    status: "DEGRADED"
+                    timestamp: "2024-12-10T10:30:00Z"
+                    version: "1.2.3"
+                    uptime: 86400
+                    components:
+                      database:
+                        status: "UP"
+                        responseTime: 45
+                        message: "Connected to Supabase"
+                      whatsapp:
+                        status: "DEGRADED"
+                        responseTime: 5500
+                        message: "High latency detected"
+                      ai:
+                        status: "UP"
+                        responseTime: 350
+                        message: "AI API available"
+                      storage:
+                        status: "UP"
+                        responseTime: 30
+                        message: "Storage accessible"
+                    metrics:
+                      memoryUsage: 78.5
+                      cpuUsage: 65.2
+                      activeConnections: 45
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          description: Uno o más componentes críticos están caídos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthDetailedResponse'
+              example:
+                status: "DOWN"
+                timestamp: "2024-12-10T10:30:00Z"
+                version: "1.2.3"
+                uptime: 86400
+                components:
+                  database:
+                    status: "DOWN"
+                    responseTime: 0
+                    message: "Connection timeout"
+                    error: "Could not connect to Supabase"
+                  whatsapp:
+                    status: "UP"
+                    responseTime: 120
+                    message: "WhatsApp API responding"
+                  ai:
+                    status: "UP"
+                    responseTime: 350
+                    message: "Claude AI API available"
+                  storage:
+                    status: "UP"
+                    responseTime: 30
+                    message: "Storage accessible"
+
+  # Readiness check (para Kubernetes)
+  /health/ready:
+    get:
+      tags: [Health]
+      summary: Readiness probe
+      description: |
+        Verifica si la aplicación está lista para recibir tráfico.
+        
+        Ideal para **Kubernetes readiness probes**.
+        
+        Retorna 200 solo si todos los servicios críticos están disponibles.
+
+        ¿Puede recibir tráfico?
+      operationId: getHealthReady
+      security: []
+      responses:
+        '200':
+          description: Aplicación lista para recibir tráfico
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ready:
+                    type: boolean
+                  timestamp:
+                    type: string
+                    format: date-time
+                example:
+                  ready: true
+                  timestamp: "2024-12-10T10:30:00Z"
+        '503':
+          description: Aplicación no lista (aún inicializando o con problemas)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ready:
+                    type: boolean
+                  timestamp:
+                    type: string
+                    format: date-time
+                  reason:
+                    type: string
+                example:
+                  ready: false
+                  timestamp: "2024-12-10T10:30:00Z"
+                  reason: "Database connection not established"
+
+  # Liveness check (para Kubernetes)
+  /health/live:
+    get:
+      tags: [Health]
+      summary: Liveness probe
+      description: |
+        Verifica si la aplicación está viva (no colgada/deadlocked).
+        
+        Ideal para **Kubernetes liveness probes**.
+        
+        Solo verifica que el proceso esté respondiendo, no valida dependencias.
+
+        ¿Está respondiendo el proceso?
+      operationId: getHealthLive
+      security: []
+      responses:
+        '200':
+          description: Aplicación viva
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  alive:
+                    type: boolean
+                  timestamp:
+                    type: string
+                    format: date-time
+                example:
+                  alive: true
+                  timestamp: "2024-12-10T10:30:00Z"
+
+  # ==================== LEADS ====================
+  
+  /leads:
+    post:
+      tags: [Leads]
+      summary: Crear nuevo lead
+      description: |
+        Endpoint principal para captura de leads desde landing page.
+        - Valida datos con sanitización
+        - Calcula score inicial
+        - Previene duplicados por teléfono
+        - Dispara workflow de n8n para bienvenida
+        
+        **Rate limit**: 10 requests/minuto por IP
+      security: []
+      parameters:
+        - name: X-Captcha-Token
+          in: header
+          description: Token de verificación captcha (requerido en producción)
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9_-]{20,500}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateLeadRequest'
+      responses:
+        '201':
+          description: Lead creado exitosamente
+          headers:
+            Location:
+              schema:
+                type: string
+                pattern: '^/api/v1/leads/[0-9]+$'
+              description: URL del lead creado
+            X-RateLimit-Remaining:
+              schema:
+                type: integer
+              description: Requests restantes en ventana actual
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeadResponse'
+              example:
+                id: 123
+                name: "María García"
+                phone: "+5215512345678"
+                email: "maria@email.com"
+                service: "ortodoncia"
+                score: 70
+                status: "nuevo"
+                source: "landing_page"
+                createdAt: "2024-12-05T10:30:00Z"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: Lead duplicado (teléfono ya existe)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: "DUPLICATE_LEAD"
+                message: "Ya existe un lead con este número de teléfono"
+                timestamp: "2024-12-05T10:30:00Z"
+                traceId: "abc123"
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    
+    get:
+      tags: [Leads]
+      summary: Listar leads con filtros
+      description: |
+        Obtiene lista paginada de leads para el dashboard.
+        
+        **Permisos**: Requiere rol ADMIN o AGENT
+        **Rate limit**: 30 requests/minuto
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+        - name: status
+          in: query
+          description: Filtrar por status
+          schema:
+            type: string
+            enum: [nuevo, contactado, interesado, atendido, completado, perdido]
+        - name: minScore
+          in: query
+          description: Score mínimo
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 200
+        - name: maxScore
+          in: query
+          description: Score máximo
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 200
+        - name: source
+          in: query
+          description: Fuente del lead (solo caracteres alfanuméricos, guiones y guiones bajos)
+          schema:
+            type: string
+            pattern: '^[a-zA-Z0-9_-]{1,50}$'
+            example: "landing_page"
+        - name: search
+          in: query
+          description: Buscar por nombre o teléfono (mínimo 3 caracteres)
+          schema:
+            type: string
+            pattern: '^[a-zA-Z0-9\sáéíóúñÑüÜ+()-]{3,100}$'
+            example: "Juan Pérez"
+        - name: sortBy
+          in: query
+          description: Campo para ordenar
+          schema:
+            type: string
+            enum: [createdAt, score, name, updatedAt]
+            default: createdAt
+        - name: sortOrder
+          in: query
+          description: Dirección del ordenamiento
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+        - name: dateFrom
+          in: query
+          description: Filtrar desde fecha (ISO 8601)
+          schema:
+            type: string
+            format: date
+            example: "2024-12-01"
+        - name: dateTo
+          in: query
+          description: Filtrar hasta fecha (ISO 8601)
+          schema:
+            type: string
+            format: date
+            example: "2024-12-31"
+      responses:
+        '200':
+          description: Lista de leads
+          headers:
+            X-RateLimit-Remaining:
+              schema:
+                type: integer
+            X-Total-Count:
+              schema:
+                type: integer
+              description: Total de registros sin paginación
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeadPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  
+  /leads/{id}:
+    get:
+      tags: [Leads]
+      summary: Obtener detalle de lead
+      description: |
+        Incluye historial completo de mensajes e interacciones.
+        
+        **Permisos**: Requiere rol ADMIN o AGENT
+      parameters:
+        - $ref: '#/components/parameters/LeadIdParam'
+      responses:
+        '200':
+          description: Detalle completo del lead
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeadDetailResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    
+    patch:
+      tags: [Leads]
+      summary: Actualizar lead
+      description: |
+        Actualización parcial de campos del lead.
+        
+        **Permisos**: Requiere rol ADMIN o AGENT
+      parameters:
+        - $ref: '#/components/parameters/LeadIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateLeadRequest'
+      responses:
+        '200':
+          description: Lead actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeadResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: No se puede procesar la solicitud (ej. transición de estado inválida)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    
+    delete:
+      tags: [Leads]
+      summary: Eliminar lead
+      description: |
+        Eliminación lógica (soft delete). El lead se marca como eliminado pero se mantiene en BD.
+        
+        **Permisos**: Requiere rol ADMIN únicamente
+      parameters:
+        - $ref: '#/components/parameters/LeadIdParam'
+      responses:
+        '204':
+          description: Lead eliminado exitosamente
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  
+  /leads/{id}/score:
+    patch:
+      tags: [Leads]
+      summary: Recalcular score
+      description: |
+        Recalcula el score del lead basado en:
+        - Interacciones recientes
+        - Tiempo de respuesta
+        - Engagement (aperturas, clics)
+        - Comportamiento histórico
+        
+        **Permisos**: Requiere rol ADMIN o SYSTEM
+      parameters:
+        - $ref: '#/components/parameters/LeadIdParam'
+      responses:
+        '200':
+          description: Score recalculado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - leadId
+                  - previousScore
+                  - newScore
+                  - delta
+                  - calculatedAt
+                properties:
+                  leadId:
+                    type: integer
+                    format: int64
+                  previousScore:
+                    type: integer
+                    minimum: 0
+                    maximum: 200
+                  newScore:
+                    type: integer
+                    minimum: 0
+                    maximum: 200
+                  delta:
+                    type: integer
+                  reason:
+                    type: string
+                    maxLength: 500
+                  factors:
+                    type: object
+                    description: Factores que influyeron en el cálculo
+                  calculatedAt:
+                    type: string
+                    format: date-time
+                example:
+                  leadId: 123
+                  previousScore: 70
+                  newScore: 100
+                  delta: 30
+                  reason: "Lead respondió mensaje con alta intención de compra"
+                  factors:
+                    responseTime: 15
+                    engagement: 10
+                    urgencySignals: 5
+                  calculatedAt: "2024-12-08T10:30:00Z"
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  
+  /leads/{id}/interactions:
+    get:
+      tags: [Leads]
+      summary: Obtener timeline de interacciones
+      description: |
+        Retorna todas las interacciones del lead ordenadas cronológicamente.
+        
+        **Permisos**: Requiere rol ADMIN o AGENT
+      parameters:
+        - $ref: '#/components/parameters/LeadIdParam'
+        - name: type
+          in: query
+          description: Filtrar por tipo de interacción
+          schema:
+            type: string
+            enum:
+              - created
+              - message_sent
+              - message_opened
+              - message_replied
+              - link_clicked
+              - appointment_scheduled
+              - appointment_attended
+              - status_changed
+              - score_updated
+              - converted
+        - name: limit
+          in: query
+          description: Número máximo de interacciones a retornar
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        '200':
+          description: Lista de interacciones
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  interactions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InteractionResponse'
+                  total:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  
+  /leads/stats:
+    get:
+      tags: [Leads]
+      summary: Estadísticas rápidas de leads
+      description: |
+        Métricas agregadas para widgets del dashboard.
+        Datos cacheados por 5 minutos.
+        
+        **Permisos**: Requiere rol ADMIN o AGENT
+      parameters:
+        - name: dateFrom
+          in: query
+          description: Filtrar desde fecha
+          schema:
+            type: string
+            format: date
+        - name: dateTo
+          in: query
+          description: Filtrar hasta fecha
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Estadísticas
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: "max-age=300"
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - total
+                  - nuevo
+                  - contactado
+                  - interesado
+                  - completado
+                  - conversionRate
+                  - averageScore
+                properties:
+                  total:
+                    type: integer
+                    minimum: 0
+                  nuevo:
+                    type: integer
+                    minimum: 0
+                  contactado:
+                    type: integer
+                    minimum: 0
+                  interesado:
+                    type: integer
+                    minimum: 0
+                  atendido:
+                    type: integer
+                    minimum: 0
+                  completado:
+                    type: integer
+                    minimum: 0
+                  perdido:
+                    type: integer
+                    minimum: 0
+                  conversionRate:
+                    type: number
+                    format: float
+                    minimum: 0
+                    maximum: 100
+                  averageScore:
+                    type: number
+                    format: float
+                    minimum: 0
+                    maximum: 200
+                  calculatedAt:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  
+  # ==================== MESSAGES ====================
+  
+  /messages:
+    get:
+      tags: [Messages]
+      summary: Listar mensajes de un lead
+      description: |
+        Retorna historial de mensajes con paginación.
+        
+        **Permisos**: Requiere rol ADMIN o AGENT
+      parameters:
+        - name: leadId
+          in: query
+          required: true
+          description: ID del lead
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: direction
+          in: query
+          description: Filtrar por dirección
+          schema:
+            type: string
+            enum: [inbound, outbound]
+        - name: type
+          in: query
+          description: Filtrar por tipo de mensaje
+          schema:
+            type: string
+            enum: [whatsapp, email, sms]
+        - name: status
+          in: query
+          description: Filtrar por status
+          schema:
+            type: string
+            enum: [pending, sent, delivered, read, failed]
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Lista de mensajes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  content:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MessageResponse'
+                  page:
+                    type: integer
+                  size:
+                    type: integer
+                  totalElements:
+                    type: integer
+                  totalPages:
+                    type: integer
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+    
+    post:
+      tags: [Messages]
+      summary: Enviar mensaje manual
+      description: |
+        Envía mensaje manual desde el dashboard.
+        Internamente dispara webhook a n8n para envío real vía Evolution API.
+        
+        **Permisos**: Requiere rol ADMIN o AGENT
+        **Rate limit**: 20 mensajes/minuto por usuario
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendMessageRequest'
+      responses:
+        '201':
+          description: Mensaje programado para envío
+          headers:
+            Location:
+              schema:
+                type: string
+              description: URL del mensaje creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          description: Lead no encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  
+  
+  # ==================== WEBHOOKS ====================
+  
+  /webhooks/n8n/message-sent:
+    patch:
+      tags: [Webhooks]
+      summary: "[n8n → Spring Boot] Mensaje enviado"
+      description: |
+        n8n notifica que mensaje fue enviado exitosamente vía Evolution API.
+        
+        **Autenticación**: Requiere X-Webhook-Secret header
+      security: 
+        - webhookAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messageId, leadId, sentAt, status]
+              properties:
+                messageId:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                leadId:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                sentAt:
+                  type: string
+                  format: date-time
+                status:
+                  type: string
+                  enum: [sent, delivered, read, failed]
+                evolutionMessageId:
+                  type: string
+                  pattern: '^[A-Za-z0-9_-]{1,100}$'
+                error:
+                  type: string
+                  maxLength: 500
+                metadata:
+                  type: object
+                  additionalProperties:
+                    type: string
+            example:
+              messageId: 456
+              leadId: 123
+              sentAt: "2024-12-05T14:30:00Z"
+              status: "sent"
+              evolutionMessageId: "3EB0ABC123"
+      responses:
+        '200':
+          description: Mensaje actualizado correctamente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  messageId:
+                    type: integer
+                  updatedAt:
+                    type: string
+                    format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Secret inválido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Mensaje no encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  
+  /webhooks/n8n/hot-lead:
+    post:
+      tags: [Webhooks]
+      summary: "[n8n → Spring Boot] Lead HOT detectado"
+      description: |
+        n8n notifica que un lead alcanzó score > 80 y requiere atención inmediata.
+        Spring Boot debe notificar al admin vía dashboard y/o notificaciones push.
+        
+        **Autenticación**: Requiere X-Webhook-Secret header
+      security: 
+        - webhookAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [leadId, score, timestamp]
+              properties:
+                leadId:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                score:
+                  type: integer
+                  minimum: 81
+                  maximum: 200
+                name:
+                  type: string
+                  pattern: '^[a-zA-ZáéíóúñÑüÜ\s-]{3,255}$'
+                lastMessage:
+                  type: string
+                  maxLength: 500
+                timestamp:
+                  type: string
+                  format: date-time
+                urgencyLevel:
+                  type: string
+                  enum: [high, critical]
+                  default: high
+            example:
+              leadId: 123
+              score: 110
+              name: "María García"
+              lastMessage: "Sí me interesa! Cuándo puedo ir?"
+              timestamp: "2024-12-05T14:35:00Z"
+              urgencyLevel: "critical"
+      responses:
+        '200':
+          description: Notificación procesada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  notificationsSent:
+                    type: integer
+                  processedAt:
+                    type: string
+                    format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Secret inválido
+  
+  /webhooks/evolution/incoming:
+    post:
+      tags: [Webhooks]
+      summary: "[Evolution → Spring Boot] Mensaje WhatsApp entrante"
+      description: |
+        Evolution API envía mensajes WhatsApp entrantes.
+        Spring Boot valida, almacena y reenvía a n8n para procesamiento con IA.
+        
+        **Autenticación**: Verificación por IP whitelist + API key
+        **Rate limit**: 100 mensajes/minuto
+      security:
+        - evolutionApiKey: []
+      parameters:
+        - name: X-Evolution-Instance
+          in: header
+          required: true
+          description: ID de la instancia de Evolution
+          schema:
+            type: string
+            pattern: '^[a-zA-Z0-9_-]{1,50}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event, data]
+              properties:
+                event:
+                  type: string
+                  enum: [messages.upsert]
+                instance:
+                  type: string
+                  pattern: '^[a-zA-Z0-9_-]{1,50}$'
+                data:
+                  type: object
+                  required: [key, message, messageTimestamp]
+                  properties:
+                    key:
+                      type: object
+                      required: [remoteJid, fromMe, id]
+                      properties:
+                        remoteJid:
+                          type: string
+                          pattern: '^[0-9]{10,15}@s\.whatsapp\.net$'
+                          example: "5215512345678@s.whatsapp.net"
+                        fromMe:
+                          type: boolean
+                        id:
+                          type: string
+                          pattern: '^[A-Za-z0-9_-]{1,100}$'
+                    message:
+                      type: object
+                      properties:
+                        conversation:
+                          type: string
+                          maxLength: 4096
+                        extendedTextMessage:
+                          type: object
+                          properties:
+                            text:
+                              type: string
+                              maxLength: 4096
+                    messageTimestamp:
+                      type: integer
+                      format: int64
+                    pushName:
+                      type: string
+                      maxLength: 100
+            example:
+              event: "messages.upsert"
+              instance: "leadflow-prod"
+              data:
+                key:
+                  remoteJid: "5215512345678@s.whatsapp.net"
+                  fromMe: false
+                  id: "3EB0ABC123DEF456"
+                message:
+                  conversation: "Hola, me interesa información"
+                messageTimestamp: 1733659200
+                pushName: "María García"
+      responses:
+        '200':
+          description: Mensaje recibido y procesado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  received:
+                    type: boolean
+                  messageId:
+                    type: integer
+                  leadId:
+                    type: integer
+                  queuedForProcessing:
+                    type: boolean
+                  processedAt:
+                    type: string
+                    format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: API key inválida o IP no autorizada
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  
+  # ==================== CONFIG ====================
+  
+  /config/services:
+    get:
+      tags: [Config]
+      summary: Obtener servicios disponibles
+      description: |
+        Lista de servicios ofrecidos con sus valores de score.
+        Usado en el formulario de captura de leads.
+        
+        **Caché**: Datos cacheados por 1 hora
+      security: []
+      responses:
+        '200':
+          description: Lista de servicios
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: "max-age=3600, public"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, name, scoreValue, active]
+                  properties:
+                    id:
+                      type: string
+                      pattern: '^[a-z0-9_-]{3,50}$'
+                    name:
+                      type: string
+                      minLength: 3
+                      maxLength: 100
+                    description:
+                      type: string
+                      maxLength: 500
+                    scoreValue:
+                      type: integer
+                      minimum: 0
+                      maximum: 50
+                    active:
+                      type: boolean
+                    displayOrder:
+                      type: integer
+                example:
+                  - id: "ortodoncia"
+                    name: "Ortodoncia"
+                    description: "Brackets y alineadores invisibles"
+                    scoreValue: 25
+                    active: true
+                    displayOrder: 1
+                  - id: "limpieza"
+                    name: "Limpieza dental"
+                    description: "Profilaxis y limpieza profunda"
+                    scoreValue: 10
+                    active: true
+                    displayOrder: 2
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  
+  /config/webhook-secret:
+    post:
+      tags: [Config]
+      summary: Regenerar webhook secret
+      description: |
+        Genera un nuevo secret para validación de webhooks.
+        
+        **Permisos**: Requiere rol ADMIN únicamente
+        **Precaución**: Invalidará todos los webhooks existentes hasta actualizar n8n
+      responses:
+        '200':
+          description: Nuevo secret generado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret:
+                    type: string
+                  generatedAt:
+                    type: string
+                    format: date-time
+                  expiresOldSecretAt:
+                    type: string
+                    format: date-time
+                    description: Fecha hasta la cual el secret anterior será válido
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+# ==================== COMPONENTS ====================
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        JWT token para autenticación de usuarios.
+        El token debe incluir claims: userId, roles, exp.
+        Header: Authorization: Bearer {token}
+    
+    webhookAuth:
+      type: apiKey
+      in: header
+      name: X-Webhook-Secret
+      description: |
+        Secret compartido para webhooks de n8n.
+        Debe ser un string de al menos 32 caracteres.
+    
+    evolutionApiKey:
+      type: apiKey
+      in: header
+      name: X-Evolution-Api-Key
+      description: API key para Evolution API webhooks
+  
+  parameters:
+    LeadIdParam:
+      name: id
+      in: path
+      required: true
+      description: ID único del lead
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+        example: 123
+    
+    PageParam:
+      name: page
+      in: query
+      description: Número de página (0-indexed)
+      schema:
+        type: integer
+        default: 0
+        minimum: 0
+        maximum: 10000
+    
+    SizeParam:
+      name: size
+      in: query
+      description: Tamaño de página
+      schema:
+        type: integer
+        default: 20
+        minimum: 1
+        maximum: 100
+  
+  responses:
+
+  
+    BadRequest:
+      description: Solicitud inválida - datos mal formateados o faltantes
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "VALIDATION_ERROR"
+            message: "El teléfono debe tener formato E.164 internacional"
+            timestamp: "2024-12-08T10:30:00Z"
+            traceId: "abc123xyz"
+            details:
+              field: "phone"
+              rejectedValue: "123"
+              constraint: "pattern"
+    
+    UnauthorizedError:
+      description: Token faltante o inválido
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+                example: "Unauthorized"
+              message:
+                type: string
+                example: "Missing or invalid authentication token"
+              timestamp:
+                type: string
+                format: date-time
+
+    ForbiddenError:
+      description: No tiene permisos para acceder a este recurso
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+                example: "Forbidden"
+              message:
+                type: string
+                example: "Insufficient permissions"
+              timestamp:
+                type: string
+                format: date-time
+    
+    NotFound:
+      description: Recurso no encontrado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "NOT_FOUND"
+            message: "Lead no encontrado"
+            timestamp: "2024-12-08T10:30:00Z"
+            traceId: "jkl012mno"
+            details:
+              resourceType: "Lead"
+              resourceId: 999
+    
+    TooManyRequests:
+      description: Demasiadas solicitudes - rate limit excedido
+      headers:
+        X-RateLimit-Limit:
+          schema:
+            type: integer
+          description: Límite de requests por ventana
+        X-RateLimit-Remaining:
+          schema:
+            type: integer
+          description: Requests restantes
+        X-RateLimit-Reset:
+          schema:
+            type: integer
+          description: Timestamp cuando se resetea el límite
+        Retry-After:
+          schema:
+            type: integer
+          description: Segundos hasta poder reintentar
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "RATE_LIMIT_EXCEEDED"
+            message: "Has excedido el límite de 10 requests por minuto"
+            timestamp: "2024-12-08T10:30:00Z"
+            traceId: "pqr345stu"
+            details:
+              limit: 10
+              window: "1 minute"
+              retryAfter: 45
+    
+    InternalServerError:
+      description: Error interno del servidor
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "INTERNAL_SERVER_ERROR"
+            message: "Ha ocurrido un error inesperado. Por favor contacta a soporte"
+            timestamp: "2024-12-08T10:30:00Z"
+            traceId: "vwx678yza"
+  
+  schemas:
+    # ========== REQUESTS ==========
+    HealthBasicResponse:
+      type: object
+      required:
+        - status
+        - timestamp
+      properties:
+        status:
+          type: string
+          enum: [UP, DOWN, DEGRADED]
+          description: Estado general del sistema
+        timestamp:
+          type: string
+          format: date-time
+          description: Momento en que se realizó el check
+      example:
+        status: "UP"
+        timestamp: "2024-12-10T10:30:00Z"
+
+    HealthDetailedResponse:
+      type: object
+      required:
+        - status
+        - timestamp
+        - version
+        - uptime
+        - components
+      properties:
+        status:
+          type: string
+          enum: [UP, DOWN, DEGRADED]
+          description: Estado general del sistema
+        timestamp:
+          type: string
+          format: date-time
+          description: Momento en que se realizó el check
+        version:
+          type: string
+          description: Versión de la API
+          example: "1.2.3"
+        uptime:
+          type: integer
+          description: Tiempo en segundos desde que la API inició
+          example: 86400
+        components:
+          type: object
+          description: Estado de cada componente del sistema
+          properties:
+            database:
+              $ref: '#/components/schemas/ComponentHealth'
+            whatsapp:
+              $ref: '#/components/schemas/ComponentHealth'
+            ai:
+              $ref: '#/components/schemas/ComponentHealth'
+            storage:
+              $ref: '#/components/schemas/ComponentHealth'
+        metrics:
+          type: object
+          description: Métricas del sistema (opcional)
+          properties:
+            memoryUsage:
+              type: number
+              format: float
+              description: Uso de memoria en porcentaje
+              example: 45.2
+            cpuUsage:
+              type: number
+              format: float
+              description: Uso de CPU en porcentaje
+              example: 23.5
+            activeConnections:
+              type: integer
+              description: Número de conexiones activas
+              example: 12
+
+    ComponentHealth:
+      type: object
+      required:
+        - status
+        - responseTime
+      properties:
+        status:
+          type: string
+          enum: [UP, DOWN, DEGRADED]
+          description: Estado del componente
+        responseTime:
+          type: integer
+          description: Tiempo de respuesta en milisegundos
+          example: 45
+        message:
+          type: string
+          description: Mensaje descriptivo del estado
+          example: "Connected to Supabase"
+        error:
+          type: string
+          description: Mensaje de error si el componente está caído
+          example: "Connection timeout"
+    
+    CreateLeadRequest:
+      type: object
+      required:
+        - name
+        - phone
+        - service
+        - source
+      properties:
+        name:
+          type: string
+          minLength: 3
+          maxLength: 255
+          pattern: '^[a-zA-ZáéíóúñÑüÜ\s-]+$'
+          description: Nombre completo del lead (solo letras, espacios y guiones)
+          example: "María García López"
+        phone:
+          type: string
+          pattern: '^\+[1-9]\d{10,14}$'
+          description: |
+            Teléfono en formato E.164 internacional.
+            Debe iniciar con + seguido del código de país y número.
+          example: "+5215512345678"
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          pattern: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+          example: "maria.garcia@email.com"
+        service:
+          type: string
+          pattern: '^[a-z0-9_-]{3,50}$'
+          description: ID del servicio de interés (debe existir en /config/services)
+          example: "ortodoncia"
+        source:
+          type: string
+          pattern: '^[a-z0-9_-]{3,50}$'
+          description: Fuente de origen del lead
+          example: "landing_page"
+          enum:
+            - landing_page
+            - facebook_ad
+            - instagram_ad
+            - google_ad
+            - referral
+            - organic_search
+            - whatsapp_direct
+            - other
+        urgency:
+          type: string
+          enum: [low, medium, high]
+          default: medium
+          description: Nivel de urgencia declarado por el lead
+        budgetRange:
+          type: string
+          pattern: '^[0-9]+-[0-9]+$'
+          example: "30000-50000"
+          description: Rango de presupuesto en formato "min-max"
+        preferredContactTime:
+          type: string
+          enum: [morning, afternoon, evening, anytime]
+          description: Horario preferido de contacto
+        comments:
+          type: string
+          maxLength: 1000
+          pattern: "^[a-zA-Z0-9\\sáéíóúñÑüÜ.,!?;:()\\'\"¿¡-]*$"
+          description: Comentarios adicionales del lead
+          example: "Quiero brackets invisibles"
+        metadata:
+          type: object
+          additionalProperties:
+            type: string
+            maxLength: 500
+          maxProperties: 10
+          description: Campos adicionales personalizados
+          example:
+            utmSource: "google"
+            utmCampaign: "summer2024"
+            landingPage: "/ortodoncia"
+    
+    UpdateLeadRequest:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [nuevo, contactado, interesado, atendido, completado, perdido]
+          description: Nuevo estado del lead
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          pattern: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+        urgency:
+          type: string
+          enum: [low, medium, high]
+        assignedTo:
+          type: integer
+          format: int64
+          description: ID del agente asignado
+        tags:
+          type: array
+          items:
+            type: string
+            pattern: '^[a-z0-9_-]{2,30}$'
+          maxItems: 10
+          description: Etiquetas para categorización
+        notes:
+          type: string
+          maxLength: 2000
+          pattern: "^[a-zA-Z0-9\\sáéíóúñÑüÜ.,!?;:()\"'¿¡-]*$"
+          description: Notas internas (no visibles para el lead)
+        metadata:
+          type: object
+          additionalProperties:
+            type: string
+            maxLength: 500
+          maxProperties: 10
+    
+    SendMessageRequest:
+      type: object
+      required:
+        - leadId
+        - content
+        - type
+      properties:
+        leadId:
+          type: integer
+          format: int64
+          minimum: 1
+          description: ID del lead destinatario
+        content:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: Contenido del mensaje
+          example: "Hola María, te confirmo tu cita para mañana a las 10am"
+        type:
+          type: string
+          enum: [whatsapp, email, sms]
+          default: whatsapp
+          description: Canal de envío
+        scheduledFor:
+          type: string
+          format: date-time
+          description: Fecha/hora programada (opcional, si no se envía inmediatamente)
+        templateId:
+          type: string
+          pattern: '^[a-z0-9_-]{3,50}$'
+          description: ID de plantilla pre-aprobada (para WhatsApp Business)
+        attachments:
+          type: array
+          items:
+            type: object
+            required: [url, type]
+            properties:
+              url:
+                type: string
+                format: uri
+                pattern: '^https://'
+                maxLength: 2048
+              type:
+                type: string
+                enum: [image, document, video, audio]
+              filename:
+                type: string
+                maxLength: 255
+          maxItems: 5
+    
+    # ========== RESPONSES ==========
+    
+    LeadResponse:
+      type: object
+      required:
+        - id
+        - name
+        - phone
+        - service
+        - score
+        - status
+        - source
+        - createdAt
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 123
+        name:
+          type: string
+          example: "María García López"
+        phone:
+          type: string
+          example: "+5215512345678"
+        email:
+          type: string
+          format: email
+          example: "maria@email.com"
+        service:
+          type: string
+          example: "ortodoncia"
+        serviceName:
+          type: string
+          example: "Ortodoncia"
+        score:
+          type: integer
+          minimum: 0
+          maximum: 200
+          example: 70
+        status:
+          type: string
+          enum: [nuevo, contactado, interesado, atendido, completado, perdido]
+          example: "nuevo"
+        source:
+          type: string
+          example: "landing_page"
+        urgency:
+          type: string
+          enum: [low, medium, high]
+          example: "medium"
+        budgetRange:
+          type: string
+          example: "30000-50000"
+        assignedTo:
+          type: object
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+            email:
+              type: string
+        tags:
+          type: array
+          items:
+            type: string
+          example: ["brackets_invisibles", "urgente"]
+        metadata:
+          type: object
+          additionalProperties: true
+        lastContactAt:
+          type: string
+          format: date-time
+          description: Última vez que se contactó al lead
+        lastInteractionAt:
+          type: string
+          format: date-time
+          description: Última interacción (enviada o recibida)
+        createdAt:
+          type: string
+          format: date-time
+          example: "2024-12-08T10:30:00Z"
+        updatedAt:
+          type: string
+          format: date-time
+          example: "2024-12-08T14:25:00Z"
+    
+    LeadDetailResponse:
+      allOf:
+        - $ref: '#/components/schemas/LeadResponse'
+        - type: object
+          properties:
+            messages:
+              type: array
+              items:
+                $ref: '#/components/schemas/MessageResponse'
+              description: Últimos 50 mensajes
+            interactions:
+              type: array
+              items:
+                $ref: '#/components/schemas/InteractionResponse'
+              description: Últimas 100 interacciones
+            timeline:
+              type: array
+              items:
+                type: object
+                properties:
+                  timestamp:
+                    type: string
+                    format: date-time
+                  type:
+                    type: string
+                  actor:
+                    type: string
+                  description:
+                    type: string
+                  metadata:
+                    type: object
+              description: Timeline completo de eventos
+            scoreHistory:
+              type: array
+              items:
+                type: object
+                properties:
+                  score:
+                    type: integer
+                  reason:
+                    type: string
+                  changedAt:
+                    type: string
+                    format: date-time
+              description: Historial de cambios de score
+    
+    LeadPageResponse:
+      type: object
+      required:
+        - content
+        - page
+        - size
+        - totalElements
+        - totalPages
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/LeadResponse'
+        page:
+          type: integer
+          minimum: 0
+          description: Página actual
+        size:
+          type: integer
+          minimum: 1
+          description: Tamaño de página
+        totalElements:
+          type: integer
+          minimum: 0
+          description: Total de elementos en todas las páginas
+        totalPages:
+          type: integer
+          minimum: 0
+          description: Total de páginas
+        first:
+          type: boolean
+          description: Es la primera página
+        last:
+          type: boolean
+          description: Es la última página
+        empty:
+          type: boolean
+          description: La página está vacía
+    
+    MessageResponse:
+      type: object
+      required:
+        - id
+        - leadId
+        - type
+        - direction
+        - content
+        - status
+        - createdAt
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 456
+        leadId:
+          type: integer
+          format: int64
+          example: 123
+        type:
+          type: string
+          enum: [whatsapp, email, sms]
+          example: "whatsapp"
+        direction:
+          type: string
+          enum: [inbound, outbound]
+          example: "outbound"
+        content:
+          type: string
+          example: "Hola María, gracias por tu interés"
+        status:
+          type: string
+          enum: [pending, sent, delivered, read, failed]
+          example: "delivered"
+        errorMessage:
+          type: string
+          description: Mensaje de error si status=failed
+        evolutionMessageId:
+          type: string
+          description: ID del mensaje en Evolution API
+        templateId:
+          type: string
+          description: ID de plantilla usada (si aplica)
+        attachments:
+          type: array
+          items:
+            type: object
+            properties:
+              url:
+                type: string
+              type:
+                type: string
+              filename:
+                type: string
+        sentAt:
+          type: string
+          format: date-time
+        deliveredAt:
+          type: string
+          format: date-time
+        readAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: object
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+            type:
+              type: string
+              enum: [user, system]
+    
+    InteractionResponse:
+      type: object
+      required:
+        - id
+        - leadId
+        - type
+        - createdAt
+      properties:
+        id:
+          type: integer
+          format: int64
+        leadId:
+          type: integer
+          format: int64
+        type:
+          type: string
+          enum:
+            - created
+            - message_sent
+            - message_opened
+            - message_replied
+            - link_clicked
+            - appointment_scheduled
+            - appointment_attended
+            - appointment_cancelled
+            - status_changed
+            - score_updated
+            - assigned
+            - note_added
+            - converted
+            - lost
+        description:
+          type: string
+          maxLength: 500
+          example: "Lead respondió mensaje con alta intención"
+        actor:
+          type: object
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+            type:
+              type: string
+              enum: [user, system, lead]
+        metadata:
+          type: object
+          additionalProperties: true
+        createdAt:
+          type: string
+          format: date-time
+    
+    FunnelResponse:
+      type: object
+      required:
+        - stages
+        - totalLeads
+      properties:
+        stages:
+          type: array
+          items:
+            type: object
+            required:
+              - stage
+              - count
+              - percentage
+            properties:
+              stage:
+                type: string
+                enum: [nuevo, contactado, interesado, atendido, completado]
+              count:
+                type: integer
+                minimum: 0
+              percentage:
+                type: number
+                format: float
+                minimum: 0
+                maximum: 100
+              dropoffRate:
+                type: number
+                format: float
+                description: Porcentaje de pérdida respecto a etapa anterior
+          example:
+            - stage: "nuevo"
+              count: 100
+              percentage: 100
+              dropoffRate: 0
+            - stage: "contactado"
+              count: 85
+              percentage: 85
+              dropoffRate: 15
+            - stage: "interesado"
+              count: 45
+              percentage: 45
+              dropoffRate: 47.06
+            - stage: "atendido"
+              count: 30
+              percentage: 30
+              dropoffRate: 33.33
+            - stage: "completado"
+              count: 25
+              percentage: 25
+              dropoffRate: 16.67
+        totalLeads:
+          type: integer
+          minimum: 0
+        period:
+          type: object
+          properties:
+            startDate:
+              type: string
+              format: date
+            endDate:
+              type: string
+              format: date
+        calculatedAt:
+          type: string
+          format: date-time
+    
+    ErrorResponse:
+      type: object
+      required:
+        - error
+        - message
+        - timestamp
+        - traceId
+      properties:
+        error:
+          type: string
+          description: Código de error
+          enum:
+            - VALIDATION_ERROR
+            - UNAUTHORIZED
+            - FORBIDDEN
+            - NOT_FOUND
+            - DUPLICATE_LEAD
+            - RATE_LIMIT_EXCEEDED
+            - INTERNAL_SERVER_ERROR
+            - SERVICE_UNAVAILABLE
+          example: "VALIDATION_ERROR"
+        message:
+          type: string
+          description: Mensaje descriptivo del error
+          example: "El teléfono debe tener formato E.164 internacional"
+        timestamp:
+          type: string
+          format: date-time
+          description: Momento en que ocurrió el error
+        traceId:
+          type: string
+          pattern: '^[a-z0-9]{10,50}$'
+          description: ID único para rastrear el error en logs
+          example: "abc123xyz789"
+        details:
+          type: object
+          additionalProperties: true
+          description: Información adicional sobre el error
+          example:
+            field: "phone"
+            rejectedValue: "123"
+            constraint: "pattern"
+        path:
+         type: string
+         description: Endpoint donde ocurrió el error
+         example: "/api/v1/leads" 

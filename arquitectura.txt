@@ -1,0 +1,51 @@
+
+
+┌─────────────────────────────────────────────────────────────┐
+│                    FRONTEND (Next.js)                        │
+│  Landing Page + Dashboard Admin                              │
+└───────────────────────────┬─────────────────────────────────┘
+                            │ REST API
+                            ▼
+┌─────────────────────────────────────────────────────────────┐
+│            BACKEND (Spring Boot)                             │
+│  Controllers + Services + Business Logic                     │
+└───────────────────────────┬─────────────────────────────────┘
+                            │
+                ┌───────────┼───────────┐
+                │           │           │
+                ▼           ▼           ▼
+┌─────────────────┐  ┌─────────────────┐  ┌──────────────┐
+│   SUPABASE      │  │ Webhooks a n8n  │  │ Webhooks de  │
+│                 │  │                 │  │   n8n        │
+│ ┌─────────────┐ │  │ POST /webhook/  │  │              │
+│ │ PostgreSQL  │ │  │ welcome-message │  │ PATCH /api/  │
+│ │             │ │  │                 │  │ message-sent │
+│ │ • leads     │ │  └─────────────────┘  └──────────────┘
+│ │ • messages  │ │           │
+│ │ • interact. │ │           │
+│ └─────────────┘ │           │
+│                 │           │
+│ Dashboard web   │           ▼
+│ para ver datos  │  ┌─────────────────────────────────────┐
+└─────────────────┘  │   n8n (ORQUESTADOR)                  │
+                     │                                      │
+                     │  WORKFLOW 1: Bienvenida              │
+                     │  Webhook → Claude → Twilio           │
+                     │                                      │
+                     │  WORKFLOW 2: Seguimientos            │
+     ┌───────────────┤  CRON (cada hora) ← AQUÍ            │
+     │               │    ↓                                 │
+     │  Cada hora    │  Query DB → Claude → Twilio         │
+     │  ejecuta      │                                      │
+     │  workflow     │  WORKFLOW 3: Respuestas              │
+     │               │  Twilio Webhook → Claude → Twilio   │
+     └───────────────┤                                      │
+                     └──────────────┬───────────────────────┘
+                                    │
+                        ┌───────────┼───────────┐
+                        ▼           ▼           ▼
+                ┌──────────────┐ ┌──────────────┐ ┌──────────────┐
+                │  Claude API  │ │  Twilio API  │ │   Supabase   │
+                │ (Mensajes IA)│ │  (WhatsApp)  │ │(PostgreSQL)  │
+                └──────────────┘ └──────────────┘ └──────────────┘
+```

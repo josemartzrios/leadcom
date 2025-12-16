@@ -303,68 +303,474 @@ paths:
       summary: Crear nuevo lead
       description: |
         Endpoint principal para captura de leads desde landing page.
-        - Valida datos con sanitización
-        - Calcula score inicial
-        - Previene duplicados por teléfono
-        - Dispara workflow de n8n para bienvenida
         
-        **Rate limit**: 10 requests/minuto por IP
+        ## Características de Seguridad
+        - ✅ Validación estricta de todos los campos
+        - ✅ Sanitización automática de inputs
+        - ✅ Rate limiting por IP (10 req/min)
+        - ✅ Protección CAPTCHA obligatoria
+        - ✅ Validación de formato E.164 para teléfonos
+        - ✅ Prevención de duplicados
+        - ✅ Headers de seguridad CSP
+        - ✅ Logs de auditoría automáticos
+        
+        ## Flujo de Procesamiento
+        1. Validación de CAPTCHA token
+        2. Sanitización de inputs (XSS, SQL Injection)
+        3. Validación de esquema y formatos
+        4. Verificación de duplicados por teléfono
+        5. Cálculo de score inicial (0-200)
+        6. Persistencia en base de datos
+        7. Disparo de workflow n8n para bienvenida
+        8. Retorno de respuesta con Location header
+        
+        ## Rate Limiting
+        - **Límite**: 10 requests/minuto por IP
+        - **Ventana**: 60 segundos deslizantes
+        - **Headers de respuesta**: X-RateLimit-*
+        
+        ## Notas Importantes
+        - El servicio debe existir previamente en `/config/services`
+        - El email es opcional pero recomendado
+        - Metadata limitado a 10 campos de max 500 chars c/u
+      
+      # Sin autenticación para permitir captura desde landing pages públicas
       security: []
+      
       parameters:
+        # CAPTCHA obligatorio para prevenir bots y spam
         - name: X-Captcha-Token
           in: header
-          description: Token de verificación captcha (requerido en producción)
+          required: true
+          description: |
+            Token de verificación CAPTCHA (Google reCAPTCHA v3, hCaptcha o similar).
+            **Obligatorio en producción**. Se valida server-side antes de procesar.
           schema:
             type: string
             pattern: '^[A-Za-z0-9_-]{20,500}$'
+            minLength: 20
+            maxLength: 500
+          example: "03AGdBq24PBCd-M7z9QZ8fX..."
+        
+        # Header opcional para tracking de origen
+        - name: X-Origin-URL
+          in: header
+          required: false
+          description: URL de la página de origen (para analytics)
+          schema:
+            type: string
+            format: uri
+            maxLength: 2048
+            pattern: '^https://'
+          example: "https://ejemplo.com/servicios/ortodoncia"
+        
+        # User-Agent para detección de bots (automático)
+        - name: User-Agent
+          in: header
+          required: false
+          description: User agent del cliente (usado para anti-bot)
+          schema:
+            type: string
+            maxLength: 512
+        
+        # Idempotency key opcional para prevenir duplicados accidentales
+        - name: X-Idempotency-Key
+          in: header
+          required: false
+          description: |
+            Key de idempotencia para prevenir creaciones duplicadas 
+            en caso de reintentos (válido por 24 horas)
+          schema:
+            type: string
+            format: uuid
+            pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          example: "550e8400-e29b-41d4-a716-446655440000"
+
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/CreateLeadRequest'
+            examples:
+              completo:
+                summary: Lead completo con todos los campos
+                value:
+                  name: "María García López"
+                  phone: "+5215512345678"
+                  email: "maria.garcia@email.com"
+                  service: "ortodoncia"
+                  source: "landing_page"
+                  urgency: "high"
+                  budgetRange: "30000-50000"
+                  preferredContactTime: "morning"
+                  comments: "Quiero brackets invisibles, tengo dolor en muela"
+                  metadata:
+                    utmSource: "google"
+                    utmCampaign: "summer2024"
+                    utmMedium: "cpc"
+                    landingPage: "/ortodoncia"
+                    deviceType: "mobile"
+              
+              minimo:
+                summary: Lead mínimo (solo campos requeridos)
+                value:
+                  name: "Juan Pérez"
+                  phone: "+5215587654321"
+                  service: "limpieza_dental"
+                  source: "facebook_ad"
+
       responses:
         '201':
-          description: Lead creado exitosamente
+          description: |
+            Lead creado exitosamente
+            
+            El lead ha sido validado, guardado y el workflow de bienvenida
+            ha sido disparado. El score inicial ha sido calculado basado en
+            los datos proporcionados.
+          
           headers:
             Location:
+              description: URL del recurso creado
               schema:
                 type: string
                 pattern: '^/api/v1/leads/[0-9]+$'
-              description: URL del lead creado
-            X-RateLimit-Remaining:
+              example: "/api/v1/leads/123"
+            
+            X-RateLimit-Limit:
+              description: Límite total de requests por ventana
               schema:
                 type: integer
+                example: 10
+            
+            X-RateLimit-Remaining:
               description: Requests restantes en ventana actual
+              schema:
+                type: integer
+                minimum: 0
+              example: 7
+            
+            X-RateLimit-Reset:
+              description: Timestamp Unix cuando se resetea el límite
+              schema:
+                type: integer
+                format: int64
+              example: 1702291860
+            
+            X-Request-Id:
+              description: ID único de la request para tracking
+              schema:
+                type: string
+                format: uuid
+              example: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+            
+            # Headers de seguridad
+            X-Content-Type-Options:
+              description: Previene MIME sniffing
+              schema:
+                type: string
+                enum: [nosniff]
+              example: "nosniff"
+            
+            X-Frame-Options:
+              description: Previene clickjacking
+              schema:
+                type: string
+                enum: [DENY, SAMEORIGIN]
+              example: "DENY"
+            
+            Content-Security-Policy:
+              description: CSP para prevenir XSS
+              schema:
+                type: string
+              example: "default-src 'none'"
+            
+            Strict-Transport-Security:
+              description: Fuerza HTTPS
+              schema:
+                type: string
+              example: "max-age=31536000; includeSubDomains"
+          
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/LeadResponse'
-              example:
-                id: 123
-                name: "María García"
-                phone: "+5215512345678"
-                email: "maria@email.com"
-                service: "ortodoncia"
-                score: 70
-                status: "nuevo"
-                source: "landing_page"
-                createdAt: "2024-12-05T10:30:00Z"
+              examples:
+                lead_creado:
+                  summary: Lead creado con score alto
+                  value:
+                    id: 123
+                    name: "María García López"
+                    phone: "+5215512345678"
+                    email: "maria.garcia@email.com"
+                    service: "ortodoncia"
+                    serviceName: "Ortodoncia"
+                    score: 85
+                    status: "nuevo"
+                    source: "landing_page"
+                    urgency: "high"
+                    budgetRange: "30000-50000"
+                    tags: []
+                    metadata:
+                      utmSource: "google"
+                      utmCampaign: "summer2024"
+                    createdAt: "2024-12-16T10:30:00Z"
+                    updatedAt: "2024-12-16T10:30:00Z"
+
         '400':
-          $ref: '#/components/responses/BadRequest'
-        '409':
-          description: Lead duplicado (teléfono ya existe)
+          description: |
+            Error de validación
+            
+            Uno o más campos no cumplen con los requisitos de validación.
+            Revisa el campo `details` para información específica.
+          
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-              example:
-                error: "DUPLICATE_LEAD"
-                message: "Ya existe un lead con este número de teléfono"
-                timestamp: "2024-12-05T10:30:00Z"
-                traceId: "abc123"
+              examples:
+                telefono_invalido:
+                  summary: Formato de teléfono inválido
+                  value:
+                    error: "VALIDATION_ERROR"
+                    message: "El teléfono debe estar en formato E.164 internacional (+código_país + número)"
+                    timestamp: "2024-12-16T10:30:00Z"
+                    traceId: "abc123xyz789"
+                    path: "/api/v1/leads"
+                    details:
+                      field: "phone"
+                      rejectedValue: "5512345678"
+                      constraint: "pattern"
+                      expectedFormat: "+5215512345678"
+                
+                nombre_invalido:
+                  summary: Nombre con caracteres no permitidos
+                  value:
+                    error: "VALIDATION_ERROR"
+                    message: "El nombre solo puede contener letras, espacios y guiones"
+                    timestamp: "2024-12-16T10:30:00Z"
+                    traceId: "def456uvw123"
+                    path: "/api/v1/leads"
+                    details:
+                      field: "name"
+                      rejectedValue: "María123<script>"
+                      constraint: "pattern"
+                      allowedChars: "a-zA-ZáéíóúñÑüÜ -"
+                
+                servicio_inexistente:
+                  summary: Servicio no existe
+                  value:
+                    error: "VALIDATION_ERROR"
+                    message: "El servicio 'masaje' no existe. Consulta /config/services para ver servicios disponibles"
+                    timestamp: "2024-12-16T10:30:00Z"
+                    traceId: "ghi789rst456"
+                    path: "/api/v1/leads"
+                    details:
+                      field: "service"
+                      rejectedValue: "masaje"
+                      validServices: ["ortodoncia", "limpieza_dental", "implantes"]
+                
+                metadata_excedido:
+                  summary: Demasiados campos en metadata
+                  value:
+                    error: "VALIDATION_ERROR"
+                    message: "El objeto metadata no puede tener más de 10 campos"
+                    timestamp: "2024-12-16T10:30:00Z"
+                    traceId: "jkl012mno345"
+                    path: "/api/v1/leads"
+                    details:
+                      field: "metadata"
+                      maxProperties: 10
+                      receivedProperties: 12
+                
+                campos_faltantes:
+                  summary: Campos requeridos faltantes
+                  value:
+                    error: "VALIDATION_ERROR"
+                    message: "Faltan campos requeridos"
+                    timestamp: "2024-12-16T10:30:00Z"
+                    traceId: "pqr678stu901"
+                    path: "/api/v1/leads"
+                    details:
+                      missingFields: ["name", "phone", "service"]
+
+        '401':
+          description: |
+            CAPTCHA inválido o faltante
+            
+            El token CAPTCHA no pudo ser verificado o no fue proporcionado.
+          
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                captcha_faltante:
+                  summary: Header X-Captcha-Token faltante
+                  value:
+                    error: "UNAUTHORIZED"
+                    message: "El header X-Captcha-Token es requerido"
+                    timestamp: "2024-12-16T10:30:00Z"
+                    traceId: "vwx234yza567"
+                    path: "/api/v1/leads"
+                
+                captcha_invalido:
+                  summary: Token CAPTCHA no válido
+                  value:
+                    error: "UNAUTHORIZED"
+                    message: "El token CAPTCHA no pudo ser verificado. Por favor recarga la página e intenta nuevamente"
+                    timestamp: "2024-12-16T10:30:00Z"
+                    traceId: "bcd890efg123"
+                    path: "/api/v1/leads"
+                    details:
+                      captchaError: "invalid-input-response"
+                      hint: "El token puede haber expirado (válido por 2 minutos)"
+                
+                captcha_score_bajo:
+                  summary: Score de CAPTCHA muy bajo (posible bot)
+                  value:
+                    error: "UNAUTHORIZED"
+                    message: "No se pudo verificar que eres humano. Si crees que esto es un error, contacta soporte"
+                    timestamp: "2024-12-16T10:30:00Z"
+                    traceId: "hij456klm789"
+                    path: "/api/v1/leads"
+                    details:
+                      reason: "captcha_score_too_low"
+                      minimumScore: 0.5
+
+        '409':
+          description: |
+            Lead duplicado
+            
+            Ya existe un lead con este número de teléfono en el sistema.
+            Revisa el campo `details` para ver la información del lead existente.
+          
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                telefono_duplicado:
+                  summary: Teléfono ya registrado
+                  value:
+                    error: "DUPLICATE_LEAD"
+                    message: "Ya existe un lead con el teléfono +5215512345678"
+                    timestamp: "2024-12-16T10:30:00Z"
+                    traceId: "nop012qrs345"
+                    path: "/api/v1/leads"
+                    details:
+                      existingLeadId: 98
+                      existingLeadStatus: "interesado"
+                      createdAt: "2024-12-10T08:15:00Z"
+                      suggestion: "Actualiza el lead existente en lugar de crear uno nuevo"
+
         '429':
-          $ref: '#/components/responses/TooManyRequests'
+          description: |
+            Límite de rate excedido
+            
+            Has excedido el límite de 10 requests por minuto.
+            Espera el tiempo indicado en el header `Retry-After`.
+          
+          headers:
+            X-RateLimit-Limit:
+              description: Límite total de requests por ventana
+              schema:
+                type: integer
+              example: 10
+            
+            X-RateLimit-Remaining:
+              description: Requests restantes (siempre 0 en este error)
+              schema:
+                type: integer
+                enum: [0]
+              example: 0
+            
+            X-RateLimit-Reset:
+              description: Timestamp Unix cuando se resetea el límite
+              schema:
+                type: integer
+                format: int64
+              example: 1702291920
+            
+            Retry-After:
+              description: Segundos que debes esperar antes de reintentar
+              schema:
+                type: integer
+                minimum: 1
+              example: 42
+          
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                rate_limit:
+                  summary: Rate limit excedido
+                  value:
+                    error: "RATE_LIMIT_EXCEEDED"
+                    message: "Has excedido el límite de 10 requests por minuto. Intenta nuevamente en 42 segundos"
+                    timestamp: "2024-12-16T10:30:00Z"
+                    traceId: "zab234cde567"
+                    path: "/api/v1/leads"
+                    details:
+                      limit: 10
+                      windowSeconds: 60
+                      retryAfter: 42
+                      resetAt: "2024-12-16T10:31:00Z"
+
+        '500':
+          description: |
+            Error interno del servidor
+            
+            Ocurrió un error inesperado. El equipo técnico ha sido notificado.
+            Usa el `traceId` al contactar soporte.
+          
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                error_database:
+                  summary: Error de base de datos
+                  value:
+                    error: "INTERNAL_SERVER_ERROR"
+                    message: "Ocurrió un error al procesar tu solicitud. Por favor intenta nuevamente"
+                    timestamp: "2024-12-16T10:30:00Z"
+                    traceId: "fgh890ijk123"
+                    path: "/api/v1/leads"
+                    details:
+                      reportedToTeam: true
+                      estimatedResolution: "5 minutes"
+
+        '503':
+          description: |
+            Servicio no disponible
+            
+            El servicio está temporalmente fuera de línea (mantenimiento o sobrecarga).
+          
+          headers:
+            Retry-After:
+              description: Segundos estimados hasta que el servicio esté disponible
+              schema:
+                type: integer
+              example: 300
+          
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                mantenimiento:
+                  summary: Servicio en mantenimiento
+                  value:
+                    error: "SERVICE_UNAVAILABLE"
+                    message: "El servicio está temporalmente fuera de línea por mantenimiento. Intenta en 5 minutos"
+                    timestamp: "2024-12-16T10:30:00Z"
+                    traceId: "lmn456opq789"
+                    path: "/api/v1/leads"
+                    details:
+                      reason: "scheduled_maintenance"
+                      estimatedDuration: "5 minutes"
     
     get:
       tags: [Leads]
@@ -1492,30 +1898,55 @@ components:
           minLength: 3
           maxLength: 255
           pattern: '^[a-zA-ZáéíóúñÑüÜ\s-]+$'
-          description: Nombre completo del lead (solo letras, espacios y guiones)
+          description: |
+            Nombre completo del lead.
+            - Mínimo 3 caracteres
+            - Solo letras, espacios y guiones
+            - Se sanitiza automáticamente (trim, normalización)
           example: "María García López"
+        
         phone:
           type: string
           pattern: '^\+[1-9]\d{10,14}$'
           description: |
             Teléfono en formato E.164 internacional.
-            Debe iniciar con + seguido del código de país y número.
+            - Debe iniciar con `+`
+            - Seguido del código de país (1-3 dígitos)
+            - Número de teléfono (hasta 15 dígitos totales)
+            - **Ejemplos válidos**:
+              - México: +5215512345678
+            - Se valida unicidad (no duplicados)
           example: "+5215512345678"
+        
         email:
           type: string
           format: email
           maxLength: 255
           pattern: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+          description: |
+            Email del lead (opcional pero recomendado).
+            - Formato estándar RFC 5322
+            - Se normaliza a minúsculas
+            - Se valida DNS del dominio
           example: "maria.garcia@email.com"
+        
         service:
           type: string
           pattern: '^[a-z0-9_-]{3,50}$'
-          description: ID del servicio de interés (debe existir en /config/services)
+          description: |
+            ID del servicio de interés.
+            - Debe existir en `/config/services`
+            - Snake_case, minúsculas
+            - Afecta el cálculo de score
           example: "ortodoncia"
+        
         source:
           type: string
           pattern: '^[a-z0-9_-]{3,50}$'
-          description: Fuente de origen del lead
+          description: |
+            Fuente de origen del lead.
+            - Usado para analytics y atribución
+            - Afecta estrategia de seguimiento
           example: "landing_page"
           enum:
             - landing_page
@@ -1526,36 +1957,57 @@ components:
             - organic_search
             - whatsapp_direct
             - other
+        
         urgency:
           type: string
           enum: [low, medium, high]
           default: medium
-          description: Nivel de urgencia declarado por el lead
+          description: |
+            Nivel de urgencia declarado.
+            - Afecta prioridad de contacto
+            - Impacta score (+10 por high)
+          example: "high"
+        
         budgetRange:
           type: string
           pattern: '^[0-9]+-[0-9]+$'
+          description: |
+            Rango de presupuesto en MXN.
+            - Formato: "min-max"
+            - Usado para calificación
           example: "30000-50000"
-          description: Rango de presupuesto en formato "min-max"
+        
         preferredContactTime:
           type: string
           enum: [morning, afternoon, evening, anytime]
-          description: Horario preferido de contacto
+          description: Horario preferido para contacto
+          example: "morning"
+        
         comments:
           type: string
           maxLength: 1000
           pattern: "^[a-zA-Z0-9\\sáéíóúñÑüÜ.,!?;:()\\'\"¿¡-]*$"
-          description: Comentarios adicionales del lead
-          example: "Quiero brackets invisibles"
+          description: |
+            Comentarios adicionales del lead.
+            - Sanitizado automáticamente
+            - Máximo 1000 caracteres
+          example: "Quiero brackets invisibles, tengo dolor en muela"
+        
         metadata:
           type: object
           additionalProperties:
             type: string
             maxLength: 500
           maxProperties: 10
-          description: Campos adicionales personalizados
+          description: |
+            Campos adicionales personalizados.
+            - Máximo 10 campos
+            - Cada valor máximo 500 chars
+            - Útil para UTM params, analytics
           example:
             utmSource: "google"
             utmCampaign: "summer2024"
+            utmMedium: "cpc"
             landingPage: "/ortodoncia"
     
     UpdateLeadRequest:
@@ -1663,44 +2115,67 @@ components:
         id:
           type: integer
           format: int64
+          description: ID único del lead
           example: 123
+        
         name:
           type: string
           example: "María García López"
+        
         phone:
           type: string
+          description: Teléfono en formato E.164
           example: "+5215512345678"
+        
         email:
           type: string
           format: email
+          nullable: true
           example: "maria@email.com"
+        
         service:
           type: string
+          description: ID del servicio
           example: "ortodoncia"
+        
         serviceName:
           type: string
+          description: Nombre display del servicio
           example: "Ortodoncia"
+        
         score:
           type: integer
           minimum: 0
           maximum: 200
-          example: 70
+          description: |
+            Score de calidad del lead (0-200).
+            - Calculado automáticamente
+            - Basado en: urgencia, presupuesto, source, completitud de datos
+          example: 85
+        
         status:
           type: string
           enum: [nuevo, contactado, interesado, atendido, completado, perdido]
+          description: Estado actual del lead
           example: "nuevo"
+        
         source:
           type: string
           example: "landing_page"
+        
         urgency:
           type: string
           enum: [low, medium, high]
-          example: "medium"
+          example: "high"
+        
         budgetRange:
           type: string
+          nullable: true
           example: "30000-50000"
+        
         assignedTo:
           type: object
+          nullable: true
           properties:
             id:
               type: integer
@@ -1708,30 +2183,43 @@ components:
               type: string
             email:
               type: string
+        
         tags:
           type: array
           items:
             type: string
-          example: ["brackets_invisibles", "urgente"]
+          example: []
+        
         metadata:
           type: object
           additionalProperties: true
+          example:
+            utmSource: "google"
+            utmCampaign: "summer2024"
+        
         lastContactAt:
           type: string
           format: date-time
-          description: Última vez que se contactó al lead
+          nullable: true
+          description: Última vez contactado
+        
         lastInteractionAt:
           type: string
           format: date-time
-          description: Última interacción (enviada o recibida)
+          nullable: true
+          description: Última interacción
+        
         createdAt:
           type: string
           format: date-time
-          example: "2024-12-08T10:30:00Z"
+          description: Fecha de creación
+          example: "2024-12-16T10:30:00Z"
+        
         updatedAt:
           type: string
           format: date-time
-          example: "2024-12-08T14:25:00Z"
+          description: Última actualización
+          example: "2024-12-16T10:30:00Z"
     
     LeadDetailResponse:
       allOf:
@@ -2035,19 +2523,26 @@ components:
             - INTERNAL_SERVER_ERROR
             - SERVICE_UNAVAILABLE
           example: "VALIDATION_ERROR"
+        
         message:
           type: string
           description: Mensaje descriptivo del error
           example: "El teléfono debe tener formato E.164 internacional"
+        
         timestamp:
           type: string
           format: date-time
           description: Momento en que ocurrió el error
+          example: "2024-12-16T10:30:00Z"
+        
         traceId:
           type: string
           pattern: '^[a-z0-9]{10,50}$'
-          description: ID único para rastrear el error en logs
+          description: |
+            ID único para rastrear el error en logs.
+            Proporciona este ID al contactar soporte.
           example: "abc123xyz789"
+        
         details:
           type: object
           additionalProperties: true
@@ -2056,7 +2551,10 @@ components:
             field: "phone"
             rejectedValue: "123"
             constraint: "pattern"
+        
         path:
-         type: string
-         description: Endpoint donde ocurrió el error
-         example: "/api/v1/leads" 
+          type: string
+          description: Endpoint donde ocurrió el error
+          example: "/api/v1/leads"
+    
+           

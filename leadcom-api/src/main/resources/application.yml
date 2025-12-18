@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: leadcom-api
+
+# SpringDoc OpenAPI (Swagger UI)
+springdoc:
+  api-docs:
+    path: /api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    enabled: true
+    tags-sorter: alpha
+    operations-sorter: alpha
+
+# Logging
+logging:
+  level:
+    com.leadcom: DEBUG
+    org.springframework.web: INFO

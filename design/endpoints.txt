@@ -1,0 +1,149 @@
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                     ENDPOINTS RECOMENDADOS LEADCOM API                       │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ HEALTH & STATUS                                                              │
+├──────────┬────────────────────────┬──────────────────────────────────────────┤
+│ GET      │ /health                │ Health check básico                      │
+│ GET      │ /health/detailed       │ Health check con dependencias            │
+│ GET      │ /health/ready          │ Readiness probe (K8s)                    │
+│ GET      │ /health/live           │ Liveness probe (K8s)                     │
+└──────────┴────────────────────────┴──────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ LEADS - Gestión completa de leads                                           │
+├──────────┬────────────────────────────┬─────────────────────────────────────┤
+│ POST     │ /leads                     │ Crear nuevo lead                    │
+│ GET      │ /leads                     │ Listar leads con filtros            │
+│ GET      │ /leads/{id}                │ Obtener detalle de lead             │
+│ PATCH    │ /leads/{id}                │ Actualizar lead                     │
+│ DELETE   │ /leads/{id}                │ Eliminar lead (soft delete)         │
+│ PATCH    │ /leads/{id}/score          │ Recalcular score manualmente        │
+│ GET      │ /leads/{id}/interactions   │ Timeline de interacciones           │
+│ GET      │ /leads/stats               │ Estadísticas rápidas                │
+├──────────┴────────────────────────────┴─────────────────────────────────────┤
+│ ⭐ NUEVO - Endpoints faltantes:                                              │
+├──────────┬────────────────────────────┬─────────────────────────────────────┤
+│ GET      │ /leads/pending-followup    │ Leads que necesitan seguimiento     │
+│          │                            │ (para CRON de n8n)                  │
+│ PATCH    │ /leads/{id}/status         │ Cambiar status (active/cold/won)    │
+│ PATCH    │ /leads/{id}/interaction    │ Actualizar timestamp interacción    │
+└──────────┴────────────────────────────┴─────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ MESSAGES - Historial y envío de mensajes                                    │
+├──────────┬────────────────────────────┬─────────────────────────────────────┤
+│ GET      │ /messages                  │ Listar mensajes (filter: leadId)    │
+│ POST     │ /messages                  │ Enviar mensaje manual               │
+├──────────┴────────────────────────────┴─────────────────────────────────────┤
+│ ⚠️  TIENES pero falta especificar query params y response bodies             │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ WEBHOOKS - Integraciones externas                                           │
+├──────────┬────────────────────────────┬─────────────────────────────────────┤
+│          │ 🔵 WEBHOOKS DE n8n → Spring Boot                                  │
+├──────────┼────────────────────────────┼─────────────────────────────────────┤
+│ PATCH    │ /webhooks/n8n/             │ [n8n → Spring] Confirmar envío      │
+│          │   message-sent             │ Actualizar DB que mensaje se envió  │
+│ POST     │ /webhooks/n8n/             │ [n8n → Spring] Lead caliente        │
+│          │   hot-lead                 │ detectado por IA                    │
+├──────────┼────────────────────────────┼─────────────────────────────────────┤
+│          │ 🟢 WEBHOOKS DE Evolution/Twilio → Spring Boot                     │
+├──────────┼────────────────────────────┼─────────────────────────────────────┤
+│ POST     │ /webhooks/evolution/       │ [Evolution → Spring] Mensaje        │
+│          │   incoming                 │ WhatsApp entrante                   │
+│ POST     │ /webhooks/twilio/          │ [Twilio → Spring] Status de mensaje │
+│          │   status                   │ (delivered, read, failed)           │
+├──────────┴────────────────────────────┴─────────────────────────────────────┤
+│ 🔴 PROBLEMA DETECTADO:                                                       │
+│    - Tu Swagger tiene "/webhooks/n8n/message-sent" pero según arquitectura  │
+│      ese mensaje viene de n8n DESPUÉS de enviar por Twilio                  │
+│    - Falta webhook para status de Twilio/Evolution                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ CONFIG - Configuración del sistema                                          │
+├──────────┬────────────────────────────┬─────────────────────────────────────┤
+│ GET      │ /config/services           │ Obtener servicios disponibles       │
+│ POST     │ /config/webhook-secret     │ Regenerar webhook secret            │
+├──────────┴────────────────────────────┴─────────────────────────────────────┤
+│ ✅ Estos están bien en tu Swagger                                            │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ ⭐ ENDPOINTS ADICIONALES RECOMENDADOS (Fase 2)                               │
+├──────────┬────────────────────────────┬─────────────────────────────────────┤
+│ GET      │ /analytics/dashboard       │ Métricas para dashboard admin       │
+│ GET      │ /analytics/conversion      │ Tasa de conversión por fuente       │
+│ POST     │ /leads/bulk-import         │ Importar leads masivamente (CSV)    │
+│ GET      │ /templates                 │ Templates de mensajes               │
+│ POST     │ /campaigns                 │ Crear campaña de seguimiento        │
+└──────────┴────────────────────────────┴─────────────────────────────────────┘
+
+
+═══════════════════════════════════════════════════════════════════════════════
+                            COMPARACIÓN CON TU SWAGGER
+═══════════════════════════════════════════════════════════════════════════════
+
+✅ TIENES Y ESTÁN BIEN:
+   - GET  /health, /health/detailed, /health/ready, /health/live
+   - POST /leads
+   - GET  /leads, /leads/{id}, /leads/{id}/interactions, /leads/stats
+   - PATCH /leads/{id}, /leads/{id}/score
+   - DELETE /leads/{id}
+   - GET  /messages
+   - POST /messages
+   - GET  /config/services
+   - POST /config/webhook-secret
+
+🟡 TIENES PERO NECESITAN MEJORA:
+   - PATCH /webhooks/n8n/message-sent
+     → Clarificar: viene de n8n después de enviar mensaje
+     → Agregar request/response schema
+
+   - POST /webhooks/n8n/hot-lead
+     → Renombrar a algo más claro como "/webhooks/n8n/lead-scored"
+
+🔴 FALTAN (CRÍTICOS):
+   - GET  /leads/pending-followup
+     → Sin esto, el CRON de n8n no puede obtener leads para seguimiento
+
+   - POST /webhooks/evolution/incoming
+     → Sin esto, no puedes recibir mensajes de WhatsApp
+
+   - POST /webhooks/twilio/status (OPCIONAL pero útil)
+     → Para saber si mensajes fueron entregados/leídos
+
+🟣 FALTAN (NICE TO HAVE):
+   - PATCH /leads/{id}/status
+   - PATCH /leads/{id}/interaction
+   - GET  /analytics/dashboard
+
+
+═══════════════════════════════════════════════════════════════════════════════
+                        PRIORIDAD DE IMPLEMENTACIÓN
+═══════════════════════════════════════════════════════════════════════════════
+
+🥇 FASE 1 - MVP (Implementar PRIMERO):
+   1. GET  /health
+   2. POST /leads
+   3. GET  /leads/{id}
+   4. POST /webhooks/evolution/incoming
+   5. GET  /leads/pending-followup
+   6. PATCH /webhooks/n8n/message-sent
+
+🥈 FASE 2 - Completar funcionalidad:
+   7. GET  /leads (con filtros)
+   8. PATCH /leads/{id}
+   9. GET  /messages
+   10. POST /messages
+   11. PATCH /leads/{id}/score
+   12. GET  /leads/{id}/interactions
+
+🥉 FASE 3 - Dashboard y analytics:
+   13. GET  /leads/stats
+   14. GET  /analytics/dashboard
+   15. DELETE /leads/{id}
+   16. Config endpoints
